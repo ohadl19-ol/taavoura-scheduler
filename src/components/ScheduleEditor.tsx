@@ -9,6 +9,13 @@ import CellPopover from './CellPopover'
 import { generateHTML } from '../utils/htmlExport'
 import { generatePDF } from '../utils/pdfExport'
 import { HEBREW_DAYS, HEBREW_MONTHS, GENERAL_OPTIONS, SUPERVISOR_OPTIONS } from '../types'
+import { addDays, ownerOf } from '../utils/scheduleRange'
+import SendRangeModal from './SendRangeModal'
+
+/** שבוע מהחודש השכן — מוצג בעורך; שינוי נשמר בסידור של אותו חודש */
+interface Neighbor { data: ScheduleData; rows: { day: ReturnType<typeof getDaysForSchedule>[number]; idx: number }[] }
+type Side = 'prev' | 'next'
+const CTX_DAYS = 7
 
 interface Props {
   scheduleId: string
@@ -133,6 +140,9 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
   const [importError, setImportError]       = useState<string | null>(null)
   const [editingDayNote, setEditingDayNote] = useState<number | null>(null)
   const [dayNoteInput, setDayNoteInput]     = useState('')
+  const [ctx, setCtx]                       = useState<Partial<Record<Side, Neighbor>>>({})
+  const [ctxCell, setCtxCell]               = useState<{ side: Side; row: number; proIdx: number } | null>(null)
+  const [showSend, setShowSend]             = useState(false)
   const cellRef     = useRef<HTMLElement | null>(null)
   const fillBtnRefs = useRef<(HTMLButtonElement | null)[]>([])
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -145,6 +155,51 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
   )
   const avgLoad = config.prosecutors.length > 0
     ? loadCounts.reduce((a, b) => a + b, 0) / config.prosecutors.length : 0
+
+  // ── השבוע שלפני / אחרי מהחודש השכן ─────────────────────────────────────────
+  const startDate = schedule?.startDate, endDate = schedule?.endDate
+  useEffect(() => {
+    if (!startDate || !endDate) return
+    let alive = true
+    ;(async () => {
+      const list = await window.api.schedule.list()
+      const load = async (dates: string[]): Promise<Neighbor | undefined> => {
+        const owner = ownerOf(list, dates[0] < startDate ? dates[dates.length - 1] : dates[0], scheduleId)
+        if (!owner) return undefined
+        const data = await window.api.schedule.read(owner.id)
+        if (!data) return undefined
+        const all = getDaysForSchedule(data.startDate, data.endDate)
+        const rows = all.map((day, idx) => ({ day, idx })).filter(r => dates.includes(r.day.date))
+        return rows.length ? { data, rows } : undefined
+      }
+      const before = Array.from({ length: CTX_DAYS }, (_, i) => addDays(startDate, i - CTX_DAYS))
+      const after = Array.from({ length: CTX_DAYS }, (_, i) => addDays(endDate, i + 1))
+      const [prev, next] = await Promise.all([load(before), load(after)])
+      if (alive) setCtx({ prev, next })
+    })()
+    return () => { alive = false }
+  }, [scheduleId, startDate, endDate])
+
+  const saveCtx = (side: Side, data: ScheduleData) => {
+    const updated = { ...data, updatedAt: new Date().toISOString() }
+    setCtx(c => ({ ...c, [side]: { ...c[side]!, data: updated } }))
+    window.api.schedule.write(updated.id, updated)
+  }
+  const ctxKey = (c: { side: Side; row: number; proIdx: number }) => `${ctx[c.side]!.rows[c.row].idx}-${c.proIdx}`
+  const handleCtxSelect = (val: CellValue | null) => {
+    if (!ctxCell || !ctx[ctxCell.side]) return
+    const n = ctx[ctxCell.side]!, key = ctxKey(ctxCell)
+    const a = { ...n.data.assignments }
+    if (val === null) delete a[key]; else a[key] = val
+    saveCtx(ctxCell.side, { ...n.data, assignments: a })
+    setCtxCell(null)
+  }
+  const handleCtxSubNote = (note: string) => {
+    if (!ctxCell || !ctx[ctxCell.side]) return
+    const n = ctx[ctxCell.side]!, key = ctxKey(ctxCell), v = n.data.assignments[key]
+    if (!v) return
+    saveCtx(ctxCell.side, { ...n.data, assignments: { ...n.data.assignments, [key]: { ...v, subNote: note || undefined } } })
+  }
 
   // יומן שופטים (פנימי — לא נכנס לייצוא לתובעים)
   const loadInfo = schedule ? analyzeLoad(schedule, config, days) : null
@@ -200,6 +255,7 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
     }
     cellRef.current = el
     setFillColumnIdx(null)
+    setCtxCell(null)
     setActiveCell({ dayIdx, proIdx })
   }
 
@@ -448,6 +504,51 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
     saveConfig({ ...config, generalOptions: [...current, ...labels.filter(l => !current.includes(l))] })
   }
 
+  /** שורות השבוע מהחודש השכן — אפור, עם תווית; לחיצה על תא משבצת בסידור של אותו חודש */
+  const renderCtx = (side: Side) => {
+    const n = ctx[side]
+    if (!n) return null
+    const from = rangeLabel(n.data.startDate, n.data.endDate)
+    const sep = (
+      <tr key={`sep-${side}`} className="ctx-sep">
+        <td colSpan={config.prosecutors.length + 1}>
+          {side === 'prev' ? `▲ השבוע שלפני — מהסידור ${from} (שינוי כאן נשמר שם)` : `▼ השבוע שאחרי — מהסידור ${from} (שינוי כאן נשמר שם)`}
+        </td>
+      </tr>
+    )
+    const rows = n.rows.map(({ day, idx }, row) => (
+      <tr key={`${side}-${day.date}`} className={`ctx-row ${day.isWeekend ? 'weekend-row' : ''}`}>
+        <td className="td-day">
+          <span className="day-label">{dayLabel(day, n.rows[row - 1]?.day.month)}</span>
+          {n.data.dayNotes?.[idx] && <div className="day-note-badge">{n.data.dayNotes[idx]}</div>}
+        </td>
+        {config.prosecutors.map((_, proIdx) => {
+          const key = `${idx}-${proIdx}`
+          const val = n.data.assignments[key] ?? null
+          const partialLabel = n.data.partialConstraints?.[key]
+          const partialTag = partialLabel ? PARTIAL_CONSTRAINT_TAGS[partialLabel] : null
+          const active = ctxCell?.side === side && ctxCell.row === row && ctxCell.proIdx === proIdx
+          return (
+            <td
+              key={proIdx}
+              className={['td-cell', getCellColor(val, day.isWeekend), day.isWeekend ? 'weekend-cell' : '', active ? 'cell-active' : ''].join(' ')}
+              onClick={e => {
+                if (active) { setCtxCell(null); return }
+                cellRef.current = e.currentTarget
+                setActiveCell(null); setFillColumnIdx(null)
+                setCtxCell({ side, row, proIdx })
+              }}
+            >
+              {partialTag && <span className={`partial-tag partial-tag-cell ${partialTag.color}`} title={partialLabel}>{partialTag.abbr}</span>}
+              {val && <><span className="cell-text">{val.label}</span>{val.subNote && <span className="cell-subnote">{val.subNote}</span>}</>}
+            </td>
+          )
+        })}
+      </tr>
+    ))
+    return side === 'prev' ? [sep, ...rows] : [...rows, sep]
+  }
+
   if (!schedule) {
     return <div className="screen"><div className="loading">טוען…</div></div>
   }
@@ -513,6 +614,9 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
             </button>
           )}
 
+          <button className="btn btn-primary" onClick={() => setShowSend(true)} title="טווח רציף לתובעים — משבוע לפני היום, גם על פני כמה חודשים">
+            📤 סידור לשליחה
+          </button>
           <button className="btn btn-success" onClick={handleExport} disabled={exporting}>
             {exporting ? 'מייצא…' : '⬇ HTML'}
           </button>
@@ -632,6 +736,7 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
             </tr>
           </thead>
           <tbody>
+            {renderCtx('prev')}
             {days.map((day, dayIdx) => {
               const summary = dayConstraintSummary(dayIdx)
               const hasDaySummary = Object.keys(summary).length > 0
@@ -743,6 +848,7 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
                 </tr>
               )
             })}
+            {renderCtx('next')}
           </tbody>
         </table>
       </div>
@@ -761,6 +867,20 @@ export default function ScheduleEditor({ scheduleId, config, onBack }: Props) {
           onReject={handleReject}
         />
       )}
+
+      {ctxCell && ctx[ctxCell.side] && (
+        <CellPopover
+          config={config}
+          current={ctx[ctxCell.side]!.data.assignments[ctxKey(ctxCell)] ?? null}
+          onSelect={handleCtxSelect}
+          onSubNote={handleCtxSubNote}
+          onClose={() => setCtxCell(null)}
+          anchorRef={cellRef as React.RefObject<HTMLElement | null>}
+          isWeekend={ctx[ctxCell.side]!.rows[ctxCell.row].day.isWeekend}
+        />
+      )}
+
+      {showSend && <SendRangeModal config={config} onClose={() => setShowSend(false)} />}
 
       {fillColumnIdx !== null && (
         <CellPopover

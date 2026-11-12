@@ -184,3 +184,8 @@
 }
 
 .continue-hint { font-size: 13px; color: #555; margin: 0 0 10px; line-height: 1.5; }
+
+/* השבוע מהחודש השכן — בעורך */
+.ctx-row td { opacity: .55; }
+.ctx-row td:hover { opacity: .85; }
+.ctx-sep td { background: #eef2f7; color: #475569; font-size: 12px; font-weight: 600; text-align: center; padding: 4px; }
