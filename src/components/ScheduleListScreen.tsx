@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useScheduleList, useConfig } from '../store/useAppStore'
 import { rangeLabel } from '../utils/dateUtils'
-import type { ScheduleData } from '../types'
+import type { ScheduleData, ScheduleSummary } from '../types'
+import { continueDefaults, continueSchedule } from '../utils/scheduleContinue'
 
 function debugLog(msg: string, val?: unknown) {
   console.log('[ScheduleList]', msg, val ?? '')
@@ -28,6 +29,13 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
   const [startDate, setStartDate] = useState(todayStr)
   const [endDate, setEndDate] = useState(todayStr)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [from, setFrom] = useState<ScheduleSummary | null>(null)  // ➡️ המשך סידור — הסידור שממנו ממשיכים
+
+  const openContinue = (s: ScheduleSummary) => {
+    const d = continueDefaults(s.endDate)
+    setFrom(s); setStartDate(d.start); setEndDate(d.end); setCreateError(null); setShowNew(true)
+  }
+  const openNew = () => { setFrom(null); setCreateError(null); setShowNew(true) }
 
   const handleCreate = async () => {
     setCreateError(null)
@@ -50,7 +58,7 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
       const id = prefix + '-v' + version
       debugLog('creating schedule', { id, startDate, endDate })
 
-      const data: ScheduleData = {
+      let data: ScheduleData = {
         id,
         startDate,
         endDate,
@@ -58,6 +66,11 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
         assignments: {},
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
+      }
+      if (from) {
+        const prev = await window.api.schedule.read(from.id)
+        if (!prev) { setCreateError('לא הצלחתי לקרוא את הסידור הקודם'); return }
+        data = continueSchedule(prev, startDate, endDate, id, version)
       }
 
       debugLog('calling write...')
@@ -88,14 +101,15 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
         <h1>סידורי עבודה{config ? ` — ${config.branch}` : ''}</h1>
         <div className="header-actions">
           <button className="btn btn-secondary" onClick={onSettings}>⚙ הגדרות</button>
-          <button className="btn btn-primary" onClick={() => setShowNew(true)}>+ סידור חדש</button>
+          <button className="btn btn-primary" onClick={openNew}>+ סידור חדש</button>
         </div>
       </div>
 
       {showNew && (
         <div className="modal-overlay" onClick={() => setShowNew(false)}>
           <div className="modal" onClick={e => e.stopPropagation()}>
-            <h2>סידור חדש</h2>
+            <h2>{from ? '➡️ המשך סידור' : 'סידור חדש'}</h2>
+            {from && <p className="continue-hint">ממשיך מהסידור {rangeLabel(from.startDate, from.endDate)}. מה שכבר שובץ בימים החופפים יועתק לסידור החדש (שיבוצים, אילוצים, הערות יום). הסידור הקודם נשאר כמו שהוא.</p>}
 
             <label>
               <span>תאריך התחלה</span>
@@ -135,7 +149,7 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
 
             <div className="modal-actions">
               <button className="btn btn-secondary" onClick={() => setShowNew(false)}>ביטול</button>
-              <button className="btn btn-primary" onClick={handleCreate} disabled={!isValid}>צור סידור</button>
+              <button className="btn btn-primary" onClick={handleCreate} disabled={!isValid}>{from ? 'צור המשך' : 'צור סידור'}</button>
             </div>
           </div>
         </div>
@@ -156,6 +170,7 @@ export default function ScheduleListScreen({ onOpen, onSettings }: Props) {
               </div>
               <div className="schedule-card-actions" onClick={e => e.stopPropagation()}>
                 <button className="btn btn-secondary btn-sm" onClick={() => onOpen(s.id)}>פתח</button>
+                <button className="btn btn-secondary btn-sm" title="סידור חדש משבוע לפני היום, עם מה שכבר שובץ" onClick={() => openContinue(s)}>➡️ המשך סידור</button>
                 <button className="btn btn-danger btn-sm" onClick={() => handleDelete(s.id)}>מחק</button>
               </div>
             </div>
