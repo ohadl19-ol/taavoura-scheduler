@@ -101,6 +101,7 @@ declare global {
           prosecutors: string[]
           rows: { date: string; day: string; weekend: boolean; cells: string[]; judges?: ({ n: number; note: string } | null)[] }[]
           options: string[]
+          judges?: string[]
           judgeCols?: { label: string; match: string }[]
           busyThreshold?: number
         }): Promise<boolean>

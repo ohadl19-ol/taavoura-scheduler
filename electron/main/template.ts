@@ -6,6 +6,7 @@ export interface TemplatePayload {
   prosecutors: string[]
   rows: { date: string; day: string; weekend: boolean; cells: string[]; judges?: ({ n: number; note: string } | null)[] }[]
   options: string[]
+  judges?: string[]       // לצביעת תאי שופט בגיליון "לתובעים"
   judgeCols?: { label: string; match: string }[]   // יומן שופטים — רק בתבנית למכין, לא בסידור לתובעים
   busyThreshold?: number
 }
@@ -109,5 +110,110 @@ export async function writeTemplate(p: TemplatePayload, filePath: string) {
     })
   }
 
+  addPublishSheet(wb, p, lead)
+  addInstructionsSheet(wb, jc.length > 0)
   await wb.xlsx.writeFile(filePath)
+}
+
+// ── גיליון "לתובעים": אותו סידור בלי עמודות השופטים, מוכן ל-PDF לווטסאפ ────────
+// התאים הם נוסחאות שמפנות לגיליון "סידור" — מתעדכן לבד תוך כדי מילוי.
+function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number) {
+  const ws = wb.addWorksheet('לתובעים', {
+    views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 2 }],
+    pageSetup: {
+      paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      horizontalCentered: true, printTitlesRow: '1:2',
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+    },
+  })
+  const lists = wb.getWorksheet('רשימות')!
+  // שופטים לצביעה (צהוב) — עמודה B ברשימות הנסתרות
+  const judgeNames = p.judges ?? []
+  judgeNames.forEach((j, i) => { lists.getCell(i + 1, 2).value = j })
+
+  const lastCol = p.prosecutors.length + 2
+  ws.mergeCells(1, 1, 1, lastCol)
+  const t = ws.getCell(1, 1)
+  t.value = p.title.replace(/^סידור עבודה\s*/, 'סידור עבודה ')
+  t.font = { bold: true, size: 15, color: { argb: 'FF1E3A5F' } }
+  t.alignment = { horizontal: 'center', vertical: 'middle' }
+  ws.getRow(1).height = 26
+
+  const hdr = ws.getRow(2)
+  ;['תאריך', 'יום', ...p.prosecutors].forEach((h, i) => {
+    const c = hdr.getCell(i + 1)
+    c.value = h
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } }
+    c.font = { bold: true, size: 12, color: { argb: 'FFFFFFFF' } }
+    c.alignment = { horizontal: 'center', vertical: 'middle' }
+  })
+  hdr.height = 22
+
+  const thin = { style: 'thin' as const, color: { argb: 'FFD1D5DB' } }
+  p.rows.forEach((r, i) => {
+    const rn = i + 3
+    const row = ws.getRow(rn)
+    row.height = 20
+    row.getCell(1).value = r.date
+    row.getCell(2).value = r.day
+    p.prosecutors.forEach((_, ci) => {
+      const src = `'סידור'!${colLetter(lead + 1 + ci)}${rn}`
+      row.getCell(3 + ci).value = { formula: `IF(${src}="","",${src})`, result: r.cells[ci] || '' }
+    })
+    for (let c = 1; c <= lastCol; c++) {
+      const cell = row.getCell(c)
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+      cell.border = { top: thin, bottom: thin, left: thin, right: thin }
+      cell.font = { size: 12, bold: c <= 2 }
+      if (r.weekend) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } }
+    }
+    // עמוד לכל שבוע — נוח לגלילה בטלפון
+    if (r.day === 'שבת' && i < p.rows.length - 1) row.addPageBreak()
+  })
+
+  ws.getColumn(1).width = 11
+  ws.getColumn(2).width = 8
+  for (let c = 3; c <= lastCol; c++) ws.getColumn(c).width = 13
+
+  // צבעים כמו באפליקציה: עצורים אדום, שופט צהוב, משרד סגול, אחר אפור
+  const first = 3, last = p.rows.length + 2
+  const ref = `C${first}:${colLetter(lastCol)}${last}`
+  const fill = (argb: string) => ({ fill: { type: 'pattern' as const, pattern: 'solid' as const, bgColor: { argb } } })
+  const judgesRef = `'רשימות'!$B$1:$B$${Math.max(1, judgeNames.length)}`
+  ws.addConditionalFormatting({
+    ref,
+    rules: [
+      { type: 'expression', priority: 1, formulae: ['ISNUMBER(SEARCH("עצורים",C3))'], style: fill('FFFECACA') },
+      { type: 'expression', priority: 2, formulae: [`AND(C3<>"",SUMPRODUCT(--ISNUMBER(SEARCH(${judgesRef},C3)))>0)`], style: fill('FFFEF08A') },
+      { type: 'expression', priority: 3, formulae: ['ISNUMBER(SEARCH("משרד",C3))'], style: fill('FFE9D5FF') },
+      { type: 'expression', priority: 4, formulae: ['C3<>""'], style: fill('FFE5E7EB') },
+    ],
+  })
+}
+
+function addInstructionsSheet(wb: ExcelJS.Workbook, withJudges: boolean) {
+  const ws = wb.addWorksheet('הוראות', { views: [{ rightToLeft: true }] })
+  ws.getColumn(1).width = 110
+  const lines: [string, boolean?][] = [
+    ['איך עובדים עם הקובץ', true],
+    [''],
+    ['1. ממלאים את הסידור בגיליון "סידור" — בחירה מהרשימה הנפתחת או הקלדה חופשית.'],
+    ...(withJudges ? [['   עמודות ⚖️ השופטים מראות כמה דיונים יש לכל שופט ומתי חסר תובע (אדום). הן לשימוש פנימי בלבד.'] as [string]] : []),
+    [''],
+    ['2. פרסום לתובעים — גיליון "לתובעים" מתעדכן לבד, בלי נתוני השופטים:', true],
+    ['   • במחשב (Excel): עוברים לגיליון "לתובעים" ← קובץ ← שמירה בשם / ייצוא ← PDF ← לבחור "גיליון נוכחי" (לא "כל החוברת").'],
+    ['   • בטלפון (Excel): פותחים את גיליון "לתובעים" ← שיתוף ← PDF.'],
+    ['   • שולחים את ה-PDF בקבוצת הווטסאפ. כל שבוע בעמוד נפרד.'],
+    ['   ⚠️ לתובעים שולחים רק את ה-PDF — לא את קובץ ה-Excel (בו נמצאים נתוני השופטים).', true],
+    [''],
+    ['3. מחזירים לעוהד את קובץ ה-Excel עצמו (כמו שהוא, אחרי המילוי) — הוא מכניס אותו לאפליקציית הסידור.', true],
+    [''],
+    ['לא לשנות את שמות התובעים בכותרת ואת עמודת התאריך.'],
+  ]
+  lines.forEach(([text, bold], i) => {
+    const c = ws.getCell(i + 1, 1)
+    c.value = text
+    c.font = { size: i === 0 ? 16 : 13, bold: !!bold, color: { argb: i === 0 ? 'FF1E3A5F' : 'FF111827' } }
+    c.alignment = { horizontal: 'right', wrapText: true }
+  })
 }
