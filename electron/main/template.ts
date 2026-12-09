@@ -114,18 +114,20 @@ export async function writeTemplate(p: TemplatePayload, filePath: string) {
     })
   }
 
-  addPublishSheet(wb, p, lead)
+  addPublishSheet(wb, p, lead, 'לתובעים', 'one')
+  addPublishSheet(wb, p, lead, 'לתובעים - שבוע לעמוד', 'weekly')
   addInstructionsSheet(wb, jc.length > 0)
   await wb.xlsx.writeFile(filePath)
 }
 
 // ── גיליון "לתובעים": אותו סידור בלי עמודות השופטים, מוכן ל-PDF לווטסאפ ────────
 // התאים הם נוסחאות שמפנות לגיליון "סידור" — מתעדכן לבד תוך כדי מילוי.
-function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number) {
-  const ws = wb.addWorksheet('לתובעים', {
+function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number, name: string, mode: 'one' | 'weekly') {
+  const ws = wb.addWorksheet(name, {
     views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 2 }],
     pageSetup: {
-      paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1,   // הכול בעמוד אחד
+      // one: הכול בעמוד אחד (גם "הדפסת בחירה" של כמה שבועות נכנסת לעמוד אחד). weekly: עמוד לכל שבוע.
+      paperSize: 9, orientation: mode === 'one' ? 'portrait' : 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: mode === 'one' ? 1 : 0,
       horizontalCentered: true, printTitlesRow: '1:2',
       margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
     },
@@ -133,7 +135,7 @@ function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number)
   const lists = wb.getWorksheet('רשימות')!
   // שופטים לצביעה (צהוב) — עמודה B ברשימות הנסתרות
   const judgeNames = p.judges ?? []
-  judgeNames.forEach((j, i) => { lists.getCell(i + 1, 2).value = j })
+  if (mode === 'one') judgeNames.forEach((j, i) => { lists.getCell(i + 1, 2).value = j })
 
   const lastCol = p.prosecutors.length + 2
   ws.mergeCells(1, 1, 1, lastCol)
@@ -170,7 +172,10 @@ function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number)
       cell.border = { top: thin, bottom: thin, left: thin, right: thin }
       cell.font = { size: 12, bold: c <= 2 }
       if (r.weekend) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } }
+      // קו עבה בסוף כל שבוע — קל לסמן שבועות להדפסה
+      if (r.day === 'שבת') cell.border = { ...cell.border, bottom: { style: 'medium', color: { argb: 'FF1E3A5F' } } }
     }
+    if (mode === 'weekly' && r.day === 'שבת' && i < p.rows.length - 1) row.addPageBreak()
   })
 
   ws.getColumn(1).width = 11
@@ -202,10 +207,14 @@ function addInstructionsSheet(wb: ExcelJS.Workbook, withJudges: boolean) {
     ['1. ממלאים את הסידור בגיליון "סידור" — בחירה מהרשימה הנפתחת או הקלדה חופשית.'],
     ...(withJudges ? [['   עמודות ⚖️ השופטים מראות כמה דיונים יש לכל שופט ומתי חסר תובע (אדום). הן לשימוש פנימי בלבד.'] as [string]] : []),
     [''],
-    ['2. פרסום לתובעים — גיליון "לתובעים" מתעדכן לבד, בלי נתוני השופטים:', true],
-    ['   • במחשב (Excel): עוברים לגיליון "לתובעים" ← קובץ ← שמירה בשם / ייצוא ← PDF ← לבחור "גיליון נוכחי" (לא "כל החוברת").'],
-    ['   • בטלפון (Excel): פותחים את גיליון "לתובעים" ← שיתוף ← PDF.'],
-    ['   • שולחים את ה-PDF בקבוצת הווטסאפ. כל הסידור בעמוד אחד (גם בהדפסה).'],
+    ['2. פרסום לתובעים — הגיליונות לתובעים מתעדכנים לבד, בלי נתוני השופטים. שלוש אפשרויות:', true],
+    ['   א. הכול בעמוד אחד — גיליון "לתובעים".'],
+    ['   ב. שבוע בכל עמוד — גיליון "לתובעים - שבוע לעמוד".'],
+    ['   ג. רק חלק מהשבועות, בעמוד אחד — בגיליון "לתובעים" מסמנים עם העכבר את השורות של השבועות הרצויים'],
+    ['      (בין השבועות יש קו כחול עבה), ואז קובץ ← הדפסה ← "הדפס בחירה" / "Selection". הכותרת עם שמות התובעים מתווספת לבד.'],
+    ['   • PDF לווטסאפ: מהגיליון הרצוי ← קובץ ← שמירה בשם / ייצוא ← PDF ← "גיליון נוכחי" (לא "כל החוברת").'],
+    ['     לשבועות נבחרים: מסמנים, הדפסה ← "הדפס בחירה" ← שמירה כ-PDF.'],
+    ['   • בטלפון (Excel): פותחים את הגיליון הרצוי ← שיתוף ← PDF.'],
     ['   ⚠️ לתובעים שולחים רק את ה-PDF — לא את קובץ ה-Excel (בו נמצאים נתוני השופטים).', true],
     [''],
     ['3. מחזירים לעוהד את קובץ ה-Excel עצמו (כמו שהוא, אחרי המילוי) — הוא מכניס אותו לאפליקציית הסידור.', true],
