@@ -25,7 +25,11 @@ export async function writeTemplate(p: TemplatePayload, filePath: string) {
   const jc = p.judgeCols ?? []
   const lead = 2 + jc.length
   const wb = new ExcelJS.Workbook()
-  const ws = wb.addWorksheet('סידור', { views: [{ rightToLeft: true, state: 'frozen', xSplit: lead, ySplit: 2 }] })
+  const ws = wb.addWorksheet('סידור', {
+    views: [{ rightToLeft: true, state: 'frozen', xSplit: lead, ySplit: 2 }],
+    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1, horizontalCentered: true,
+      margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 } },   // הדפסה בעמוד אחד
+  })
   const lists = wb.addWorksheet('רשימות', { state: 'hidden' })
   p.options.forEach((o, i) => { lists.getCell(i + 1, 1).value = o })
 
@@ -121,7 +125,7 @@ function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number)
   const ws = wb.addWorksheet('לתובעים', {
     views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 2 }],
     pageSetup: {
-      paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1,   // הכול בעמוד אחד
       horizontalCentered: true, printTitlesRow: '1:2',
       margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
     },
@@ -167,8 +171,6 @@ function addPublishSheet(wb: ExcelJS.Workbook, p: TemplatePayload, lead: number)
       cell.font = { size: 12, bold: c <= 2 }
       if (r.weekend) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } }
     }
-    // עמוד לכל שבוע — נוח לגלילה בטלפון
-    if (r.day === 'שבת' && i < p.rows.length - 1) row.addPageBreak()
   })
 
   ws.getColumn(1).width = 11
@@ -203,7 +205,7 @@ function addInstructionsSheet(wb: ExcelJS.Workbook, withJudges: boolean) {
     ['2. פרסום לתובעים — גיליון "לתובעים" מתעדכן לבד, בלי נתוני השופטים:', true],
     ['   • במחשב (Excel): עוברים לגיליון "לתובעים" ← קובץ ← שמירה בשם / ייצוא ← PDF ← לבחור "גיליון נוכחי" (לא "כל החוברת").'],
     ['   • בטלפון (Excel): פותחים את גיליון "לתובעים" ← שיתוף ← PDF.'],
-    ['   • שולחים את ה-PDF בקבוצת הווטסאפ. כל שבוע בעמוד נפרד.'],
+    ['   • שולחים את ה-PDF בקבוצת הווטסאפ. כל הסידור בעמוד אחד (גם בהדפסה).'],
     ['   ⚠️ לתובעים שולחים רק את ה-PDF — לא את קובץ ה-Excel (בו נמצאים נתוני השופטים).', true],
     [''],
     ['3. מחזירים לעוהד את קובץ ה-Excel עצמו (כמו שהוא, אחרי המילוי) — הוא מכניס אותו לאפליקציית הסידור.', true],
